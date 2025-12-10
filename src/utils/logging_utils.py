@@ -19,7 +19,7 @@ class LoggingUtils:
         Args:
             add_file_handler: Whether to add file-based logging
         """
-        logging_level = logging.INFO if EnvUtils.is_local_environment() else logging.INFO
+        logging_level = logging.DEBUG if EnvUtils.is_local_environment() else logging.INFO
         logger = logging.getLogger()
         logger.setLevel(logging_level)
 
