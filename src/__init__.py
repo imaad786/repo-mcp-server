@@ -7,3 +7,4 @@ settings = bootstrap_application()
 
 # Export settings for use throughout the application
 __all__ = ["settings"]
+
