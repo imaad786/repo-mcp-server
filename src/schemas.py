@@ -3,6 +3,9 @@ Input schemas for MCP tools.
 
 Ported from langchain-based-tools/schemas.py
 Defines Pydantic models for validating tool inputs.
+
+Data is isolated by task_id (UUID). Each indexing task creates its own
+isolated dataset in Neo4j and Qdrant.
 """
 
 from typing import Any, Dict, Optional
@@ -14,11 +17,11 @@ class CypherQueryInput(BaseModel):
     """Input schema for Cypher query execution."""
     query: str = Field(
         description="A valid Cypher query to execute against the graph database. "
-                    "Always filter by repo_namespace when analyzing a specific repository."
+                    "Always filter by task_id when analyzing a specific indexing task's data."
     )
     parameters: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="Optional parameters for the Cypher query (e.g., {'repo_url': 'https://...', 'class_name': 'User'})"
+        description="Optional parameters for the Cypher query (e.g., {'task_id': 'uuid', 'class_name': 'User'})"
     )
 
 
@@ -32,9 +35,9 @@ class VectorSearchInput(BaseModel):
         default=5,
         description="Number of results to return (default: 5)"
     )
-    repo_namespace: Optional[str] = Field(
+    task_id: Optional[str] = Field(
         default=None,
-        description="Filter results to a specific repository namespace"
+        description="Filter results to a specific indexing task's data (UUID)"
     )
     filters: Optional[Dict[str, Any]] = Field(
         default=None,
@@ -44,24 +47,24 @@ class VectorSearchInput(BaseModel):
 
 class AnalyzeEntityInput(BaseModel):
     """Input schema for analyzing a specific entity."""
-    qname: str = Field(
+    qualified_name: str = Field(
         description="Fully qualified name of the entity to analyze (e.g., 'myapp.services.user.UserService')"
     )
-    repo_namespace: Optional[str] = Field(
+    task_id: Optional[str] = Field(
         default=None,
-        description="Repository namespace to search in"
+        description="Task ID (UUID) to search in"
     )
 
 
 class FindDependenciesInput(BaseModel):
     """Input schema for finding dependencies."""
-    entity_qname: Optional[str] = Field(
+    entity_qualified_name: Optional[str] = Field(
         default=None,
-        description="Qualified name of entity to find dependencies for"
+        description="Fully qualified name of entity to find dependencies for"
     )
-    repo_namespace: Optional[str] = Field(
+    task_id: Optional[str] = Field(
         default=None,
-        description="Repository namespace to analyze"
+        description="Task ID (UUID) to analyze"
     )
     dependency_type: str = Field(
         default="all",
@@ -71,9 +74,9 @@ class FindDependenciesInput(BaseModel):
 
 class CodeQualityInput(BaseModel):
     """Input schema for code quality analysis."""
-    repo_namespace: Optional[str] = Field(
+    task_id: Optional[str] = Field(
         default=None,
-        description="Repository namespace to analyze"
+        description="Task ID (UUID) to analyze"
     )
     analysis_type: str = Field(
         default="overview",

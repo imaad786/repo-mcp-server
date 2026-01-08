@@ -1,5 +1,5 @@
 """Middleware for FastMCP server."""
 
-from .repo_namespace import RepoNamespaceMiddleware
+from .task_id import TaskIdMiddleware, MissingTaskIdError
 
-__all__ = ["RepoNamespaceMiddleware"]
+__all__ = ["TaskIdMiddleware", "MissingTaskIdError"]
