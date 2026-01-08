@@ -3,6 +3,9 @@ Database operations for Neo4j and Qdrant.
 
 Ported and adapted from langchain-based-tools/storage/
 Provides unified interface for graph and vector operations.
+
+Data is isolated by task_id (UUID). Each indexing task creates its own
+isolated dataset in Neo4j (via task_id property) and Qdrant (via collection naming).
 """
 
 import logging
@@ -21,9 +24,11 @@ logger = logging.getLogger(__name__)
 class DatabaseOperations:
     """
     Unified database operations for Neo4j (graph) and Qdrant (vectors).
-    
+
     This class provides high-level operations that combine Neo4j driver,
     Qdrant client, and embedder functionality.
+
+    Data isolation is by task_id (UUID from indexing_tasks table).
     """
 
     def __init__(self):
@@ -37,11 +42,11 @@ class DatabaseOperations:
     ) -> List[Dict[str, Any]]:
         """
         Execute a Cypher query against Neo4j.
-        
+
         Args:
             query: Cypher query string
             parameters: Query parameters
-            
+
         Returns:
             List of result records as dictionaries
         """
@@ -60,28 +65,28 @@ class DatabaseOperations:
         query_vector: List[float],
         top_k: int = 5,
         filters: Optional[Dict[str, Any]] = None,
-        repo_namespace: Optional[str] = None
+        task_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """
         Perform vector similarity search in Qdrant.
-        
+
         Args:
             query_vector: Query embedding vector
             top_k: Number of results to return
             filters: Optional filters (e.g., {'owner_kind': 'FUNCTION'})
-            repo_namespace: Repository namespace for collection selection
-            
+            task_id: Task ID for collection selection
+
         Returns:
             List of search results with similarity scores and payloads
         """
         try:
             qdrant_client = DbContext.get_qdrant_client()
-            vector_store = QdrantVectorStore(qdrant_client, repo_namespace)
+            vector_store = QdrantVectorStore(qdrant_client, task_id)
             results = vector_store.search(
                 query_vector=query_vector,
                 top_k=top_k,
                 filters=filters,
-                repo_namespace=repo_namespace
+                task_id=task_id
             )
             formatted_results = []
             for result in results:
@@ -99,19 +104,19 @@ class DatabaseOperations:
     def create_vector_collection(
         self,
         vector_dim: int,
-        repo_namespace: Optional[str] = None
+        task_id: Optional[str] = None
     ):
         """
-        Create Qdrant collection for a repository.
-        
+        Create Qdrant collection for a task.
+
         Args:
             vector_dim: Dimension of embedding vectors
-            repo_namespace: Repository namespace for collection naming
+            task_id: Task ID for collection naming
         """
         try:
             qdrant_client = DbContext.get_qdrant_client()
-            vector_store = QdrantVectorStore(qdrant_client, repo_namespace)
-            vector_store.create_collection(vector_dim=vector_dim, repo_namespace=repo_namespace)
+            vector_store = QdrantVectorStore(qdrant_client, task_id)
+            vector_store.create_collection(vector_dim=vector_dim, task_id=task_id)
         except Exception as e:
             logger.error(f"Failed to create vector collection: {e}")
             raise
