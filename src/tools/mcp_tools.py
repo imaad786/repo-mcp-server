@@ -230,11 +230,23 @@ async def semantic_code_search_tool(
             output += f"   File: {file_path}\n"
             output += f"   Similarity: {similarity:.3f}\n"
 
-            # Display text (embedding source) if available
-            text = node.get("text", "")
-            if text:
-                text_preview = text[:200] + "..." if len(text) > 200 else text
-                output += f"   Code: {text_preview}\n"
+            # Display docstring if available (per SCHEMA.md payload fields)
+            docstring = node.get("docstring", "")
+            if docstring:
+                docstring_preview = docstring[:200] + "..." if len(docstring) > 200 else docstring
+                output += f"   Docstring: {docstring_preview}\n"
+
+            # Display code_snippet if available (per SCHEMA.md payload fields)
+            code_snippet = node.get("code_snippet", "")
+            if code_snippet:
+                code_preview = code_snippet[:500] + "..." if len(code_snippet) > 500 else code_snippet
+                output += f"   Code: {code_preview}\n"
+            else:
+                # Fallback to text (embedding source) if code_snippet not available
+                text = node.get("text", "")
+                if text:
+                    text_preview = text[:500] + "..." if len(text) > 500 else text
+                    output += f"   Code: {text_preview}\n"
 
             output += "\n"
 
