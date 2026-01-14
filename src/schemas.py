@@ -41,7 +41,7 @@ class VectorSearchInput(BaseModel):
     )
     filters: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="Additional filters like {'kind': 'Function'} or {'language': 'python'}"
+        description="Additional filters like {'node_type': 'FUNCTION'} or {'language': 'python'}"
     )
 
 

@@ -92,10 +92,15 @@ class QdrantVectorStore:
                 vectors_config=VectorParams(size=vector_dim, distance=Distance.COSINE),
             )
 
-            # Create payload indexes for efficient filtering
+            # Create payload indexes for efficient filtering (per SCHEMA.md)
             self.client.create_payload_index(
                 collection_name=collection_name,
-                field_name="owner_kind",
+                field_name="node_type",
+                field_schema="keyword",
+            )
+            self.client.create_payload_index(
+                collection_name=collection_name,
+                field_name="language",
                 field_schema="keyword",
             )
             self.client.create_payload_index(
@@ -164,7 +169,7 @@ class QdrantVectorStore:
         Args:
             query_vector: Query embedding vector
             top_k: Number of results to return
-            filters: Optional filters (e.g., {'owner_kind': 'FUNCTION'})
+            filters: Optional filters (e.g., {'node_type': 'FUNCTION', 'language': 'python'})
             task_id: Task ID for collection selection
 
         Returns:

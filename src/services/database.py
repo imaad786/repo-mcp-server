@@ -73,7 +73,7 @@ class DatabaseOperations:
         Args:
             query_vector: Query embedding vector
             top_k: Number of results to return
-            filters: Optional filters (e.g., {'owner_kind': 'FUNCTION'})
+            filters: Optional filters (e.g., {'node_type': 'FUNCTION', 'language': 'python'})
             task_id: Task ID for collection selection
 
         Returns:
