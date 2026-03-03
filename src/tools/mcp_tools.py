@@ -116,16 +116,22 @@ async def execute_cypher_query_tool(
         ctx = get_context()
         task_id, repo_namespace = get_context_params()
 
+        # Require task_id for data isolation
+        if not task_id:
+            return "Error: task_id is required for query execution. Ensure X-Task-Id header is set."
+
+        # Validate that the query includes task_id filtering
+        if "$task_id" not in query and "task_id" not in query:
+            return "Error: Query must include $task_id parameter for data isolation. Add a WHERE or property filter on task_id."
+
         # Inject task_id and repo_namespace into parameters
         parameters = parameters or {}
-        if task_id:
-            parameters["task_id"] = task_id
+        parameters["task_id"] = task_id
         if repo_namespace:
             parameters["repo_namespace"] = repo_namespace
 
         if ctx:
-            if task_id:
-                await ctx.info(f"Using task_id: {task_id}")
+            await ctx.info(f"Using task_id: {task_id}")
             if repo_namespace:
                 await ctx.info(f"Using repo_namespace: {repo_namespace}")
 
@@ -293,11 +299,10 @@ async def analyze_class_tool(qualified_name: str) -> str:
                 await ctx.info(f"Repository: {repo_namespace}")
 
         query = """
-            MATCH (cls:CLASS {qualified_name: $qualified_name})
-            WHERE $task_id IS NULL OR cls.task_id = $task_id
-            OPTIONAL MATCH (cls)-[:INHERITS]->(parent)
-            OPTIONAL MATCH (cls)-[:CONTAINS]->(method:METHOD)
-            OPTIONAL MATCH (cls)-[:USES|IMPORTS|INSTANTIATES]->(dep)
+            MATCH (cls:CLASS {qualified_name: $qualified_name, task_id: $task_id})
+            OPTIONAL MATCH (cls)-[:INHERITS]->(parent {task_id: $task_id})
+            OPTIONAL MATCH (cls)-[:CONTAINS]->(method:METHOD {task_id: $task_id})
+            OPTIONAL MATCH (cls)-[:USES|IMPORTS|INSTANTIATES]->(dep {task_id: $task_id})
             RETURN cls,
                    COLLECT(DISTINCT parent) AS parents,
                    COLLECT(DISTINCT method) AS methods,
@@ -410,15 +415,14 @@ async def analyze_function_tool(qualified_name: str) -> str:
                 await ctx.info(f"Repository: {repo_namespace}")
 
         query = """
-            MATCH (func {qualified_name: $qualified_name})
-            WHERE (func:FUNCTION OR func:METHOD)
-              AND ($task_id IS NULL OR func.task_id = $task_id)
-            OPTIONAL MATCH (func)-[:PARAMETER]->(param)
-            OPTIONAL MATCH (func)-[:RETURNS]->(return_type)
-            OPTIONAL MATCH (func)-[:CALLS]->(callee)
-            OPTIONAL MATCH (func)-[:INSTANTIATES]->(instantiated_class)
-            OPTIONAL MATCH (caller)-[:CALLS]->(func)
-            OPTIONAL MATCH (func)-[:RAISES]->(exc)
+            MATCH (func {qualified_name: $qualified_name, task_id: $task_id})
+            WHERE func:FUNCTION OR func:METHOD
+            OPTIONAL MATCH (func)-[:PARAMETER]->(param {task_id: $task_id})
+            OPTIONAL MATCH (func)-[:RETURNS]->(return_type {task_id: $task_id})
+            OPTIONAL MATCH (func)-[:CALLS]->(callee {task_id: $task_id})
+            OPTIONAL MATCH (func)-[:INSTANTIATES]->(instantiated_class {task_id: $task_id})
+            OPTIONAL MATCH (caller {task_id: $task_id})-[:CALLS]->(func)
+            OPTIONAL MATCH (func)-[:RAISES]->(exc {task_id: $task_id})
             RETURN func,
                    COLLECT(DISTINCT param) AS parameters,
                    COLLECT(DISTINCT callee) AS calls,
@@ -585,9 +589,8 @@ async def find_dependencies_tool(
             rel_pattern = rel_types.get(dependency_type.lower(), "IMPORTS|CALLS|INSTANTIATES|USES|INHERITS")
 
             query = f"""
-                MATCH (entity {{qualified_name: $qualified_name}})
-                WHERE $task_id IS NULL OR entity.task_id = $task_id
-                MATCH (entity)-[r:{rel_pattern}]->(dep)
+                MATCH (entity {{qualified_name: $qualified_name, task_id: $task_id}})
+                MATCH (entity)-[r:{rel_pattern}]->(dep {{task_id: $task_id}})
                 RETURN type(r) AS relationship_type,
                        dep.node_type AS dep_type,
                        dep.qualified_name AS dep_qualified_name,
@@ -750,7 +753,7 @@ async def analyze_code_quality_tool(
 
         elif analysis_type == "hotspots":
             query = """
-                MATCH (caller)-[:CALLS]->(func {task_id: $task_id})
+                MATCH (caller {task_id: $task_id})-[:CALLS]->(func {task_id: $task_id})
                 WITH func, COUNT(caller) AS call_count
                 WHERE call_count > 5
                 RETURN func.node_type AS type,

@@ -284,6 +284,34 @@ Example:
 
 ---
 
+### COMMON MISTAKES — Read This Before Writing Any Cypher
+
+These are **wrong** property names that DO NOT EXIST. Using them returns `null`:
+
+| WRONG (do NOT use) | CORRECT | Notes |
+|---------------------|---------|-------|
+| `n.path` | `n.file_path` | Always `file_path`, never just `path` |
+| `n.source_code` | Query CONTENT node: `content.source` | Entities do NOT have source code directly — use `HAS_CONTENT` relationship |
+| `n.code` | Query CONTENT node: `content.source` | Same — get full source from CONTENT node |
+| `n.line_start` | `n.start_line` | The property is `start_line`, not `line_start` |
+| `n.line_end` | `n.end_line` | The property is `end_line`, not `line_end` |
+| `n.nloc` | `n.end_line - n.start_line + 1` | There is no `nloc` property — compute line count from `start_line` and `end_line` |
+| `[:DEFINED_IN]` | `[:CONTAINS]` | Parent-child is `CONTAINS` — there is no `DEFINED_IN` relationship |
+| `n.source` | `content.source` (via `HAS_CONTENT`) | Only CONTENT nodes have `source`, not entity nodes |
+| `size((n)-[:REL]->())` | `COUNT { (n)-[:REL]->() }` | `size()` on patterns is removed in Neo4j 5+ — use `COUNT {}` subquery |
+
+**To get source code, ALWAYS use this pattern:**
+```cypher
+MATCH (entity {task_id: $task_id})-[:HAS_CONTENT]->(content:CONTENT)
+RETURN entity.file_path, entity.start_line, entity.end_line, content.source
+```
+
+**Entity nodes have these properties:** `id`, `name`, `qualified_name`, `file_path`, `start_line`, `end_line`, `language`, `task_id`, `repo_namespace`, `node_type`, `docstring`, `code_snippet`
+
+**CONTENT nodes have:** `source`, `docstring`
+
+---
+
 ### Automatic Parameter Injection
 
 **IMPORTANT**: `$task_id` and `$repo_namespace` are automatically injected from HTTP headers. You do NOT pass these manually.
@@ -512,7 +540,7 @@ MATCH (child:CLASS {task_id: $task_id})-[:INHERITS]->(parent:CLASS)
 RETURN child.name, parent.name
 
 -- Get all imports in a file
-MATCH (f:FILE {task_id: $task_id, file_path: $path})-[:CONTAINS]->(m:MODULE)-[:IMPORTS]->(ext)
+MATCH (f:FILE {task_id: $task_id, file_path: $file_path})-[:CONTAINS]->(m:MODULE)-[:IMPORTS]->(ext)
 RETURN ext
 
 -- Get function call graph
