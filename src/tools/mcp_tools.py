@@ -96,9 +96,12 @@ async def execute_cypher_query_tool(
 
     IMPORTANT: Always include task_id filter in your query using the $task_id parameter.
 
-    Property names (from SCHEMA.md):
+    Available node properties:
     - id, name, qualified_name, file_path, start_line, end_line
-    - language, task_id, repo_namespace, node_type, docstring
+    - language, task_id, repo_namespace, node_type, docstring, code_snippet
+
+    Note: Nodes do NOT have a 'content' or 'source_code' property. To get full source
+    code, query the CONTENT node: MATCH (e {task_id: $task_id})-[:HAS_CONTENT]->(c:CONTENT) RETURN c.source
 
     Examples:
     - "MATCH (c:CLASS {task_id: $task_id}) RETURN c.name, c.qualified_name LIMIT 10"

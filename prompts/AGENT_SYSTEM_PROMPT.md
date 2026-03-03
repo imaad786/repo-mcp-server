@@ -291,6 +291,7 @@ These are **wrong** property names that DO NOT EXIST. Using them returns `null`:
 | WRONG (do NOT use) | CORRECT | Notes |
 |---------------------|---------|-------|
 | `n.path` | `n.file_path` | Always `file_path`, never just `path` |
+| `n.content` | Query CONTENT node: `content.source` | No `content` property on entities — use `HAS_CONTENT` to get source |
 | `n.source_code` | Query CONTENT node: `content.source` | Entities do NOT have source code directly — use `HAS_CONTENT` relationship |
 | `n.code` | Query CONTENT node: `content.source` | Same — get full source from CONTENT node |
 | `n.line_start` | `n.start_line` | The property is `start_line`, not `line_start` |
