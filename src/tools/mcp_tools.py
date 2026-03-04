@@ -101,7 +101,18 @@ async def execute_cypher_query_tool(
     - language, task_id, repo_namespace, node_type, docstring, code_snippet
 
     Note: Nodes do NOT have a 'content' or 'source_code' property. To get full source
-    code, query the CONTENT node: MATCH (e {task_id: $task_id})-[:HAS_CONTENT]->(c:CONTENT) RETURN c.source
+    code, query the CONTENT node: MATCH (e {task_id: $task_id})-[:HAS_CONTENT]->(c:CONTENT) RETURN c.code_snippet
+
+    IMPORTANT: Prefer using dedicated tools instead of this one:
+    - get_source_code: To fetch source code for an entity
+    - search_entities: To find entities by name, type, or file
+    - trace_call_chain: To trace function call relationships
+    - get_file_structure: To list entities in a file or list all files
+    - analyze_class / analyze_function: For detailed entity analysis
+    - find_dependencies: For dependency analysis
+    - semantic_code_search: For natural language code search
+
+    Only use this tool for custom queries that none of the above tools can handle.
 
     Examples:
     - "MATCH (c:CLASS {task_id: $task_id}) RETURN c.name, c.qualified_name LIMIT 10"
@@ -813,3 +824,385 @@ async def analyze_code_quality_tool(
     except Exception as e:
         logger.error(f"Code quality analysis failed: {e}")
         return f"Error analyzing code quality: {str(e)}"
+
+
+# ============================================================================
+# Tool: Get Source Code
+# ============================================================================
+
+async def get_source_code_tool(
+    entity_name: str,
+    entity_type: Optional[str] = None,
+    file_path: Optional[str] = None,
+) -> str:
+    """
+    Fetch the full source code for a code entity (class, function, method, etc.).
+
+    This is the preferred way to get source code. It handles the HAS_CONTENT
+    relationship internally so the caller doesn't need to write Cypher.
+
+    Args:
+        entity_name: Name or qualified name of the entity
+        entity_type: Optional filter by type (CLASS, FUNCTION, METHOD, etc.)
+        file_path: Optional filter by file path (substring match)
+
+    Returns:
+        Formatted string with entity metadata and full source code
+    """
+    try:
+        task_id, repo_namespace = get_context_params()
+
+        if not task_id:
+            return "Error: task_id is required. Ensure X-Task-Id header is set."
+
+        parameters: Dict[str, Any] = {
+            "task_id": task_id,
+            "entity_name": entity_name,
+        }
+
+        # Build WHERE clauses dynamically
+        where_clauses = [
+            "(entity.name = $entity_name OR entity.qualified_name = $entity_name OR entity.name CONTAINS $entity_name)"
+        ]
+        if entity_type:
+            where_clauses.append("entity.node_type = $entity_type")
+            parameters["entity_type"] = entity_type.upper()
+        if file_path:
+            where_clauses.append("entity.file_path CONTAINS $file_path")
+            parameters["file_path"] = file_path
+
+        where_str = " AND ".join(where_clauses)
+
+        query = f"""
+            MATCH (entity {{task_id: $task_id}})
+            WHERE {where_str}
+            OPTIONAL MATCH (entity)-[:HAS_CONTENT]->(content:CONTENT)
+            RETURN entity.name AS name,
+                   entity.qualified_name AS qualified_name,
+                   entity.node_type AS node_type,
+                   entity.file_path AS file_path,
+                   entity.start_line AS start_line,
+                   entity.end_line AS end_line,
+                   entity.language AS language,
+                   entity.docstring AS docstring,
+                   coalesce(content.code_snippet, entity.code_snippet) AS source_code,
+                   content.docstring AS content_docstring
+            ORDER BY entity.file_path, entity.start_line
+        """
+
+        results = await db_operations.execute_cypher(query, parameters)
+
+        if not results:
+            return f"No entity found matching '{entity_name}'." + (
+                f" (filtered by type={entity_type})" if entity_type else ""
+            ) + (
+                f" (filtered by file={file_path})" if file_path else ""
+            )
+
+        output = f"Found {len(results)} match(es) for '{entity_name}':\n\n"
+
+        for i, record in enumerate(results[:10], 1):
+            name = record.get("name", "Unknown")
+            qn = record.get("qualified_name", "N/A")
+            ntype = record.get("node_type", "Unknown")
+            fpath = record.get("file_path", "N/A")
+            start = record.get("start_line", "?")
+            end = record.get("end_line", "?")
+            lang = record.get("language", "")
+            source = record.get("source_code", "")
+            docstring = record.get("content_docstring") or record.get("docstring", "")
+
+            output += f"--- {i}. {ntype}: {qn} ---\n"
+            output += f"File: {fpath}:{start}-{end}\n"
+            if lang:
+                output += f"Language: {lang}\n"
+            if docstring:
+                output += f"Docstring: {docstring}\n"
+            output += "\n"
+
+            if source:
+                output += f"```{lang or ''}\n{source}\n```\n\n"
+            else:
+                output += "(No source code available for this entity)\n\n"
+
+        if len(results) > 10:
+            output += f"... and {len(results) - 10} more matches. Try narrowing with entity_type or file_path filters.\n"
+
+        return output
+
+    except Exception as e:
+        logger.error(f"Get source code failed: {e}")
+        return f"Error fetching source code: {str(e)}"
+
+
+# ============================================================================
+# Tool: Search Entities
+# ============================================================================
+
+async def search_entities_tool(
+    name: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    file_path: Optional[str] = None,
+    limit: int = 20,
+) -> str:
+    """
+    Search for code entities by name, type, or file.
+
+    Args:
+        name: Entity name to search for (substring match, case-insensitive)
+        entity_type: Filter by type (CLASS, FUNCTION, METHOD, FILE, MODULE, etc.)
+        file_path: Filter by file path (substring match)
+        limit: Max results to return (default: 20)
+
+    Returns:
+        Formatted string with matching entities
+    """
+    try:
+        task_id, repo_namespace = get_context_params()
+
+        if not task_id:
+            return "Error: task_id is required. Ensure X-Task-Id header is set."
+
+        if not name and not entity_type and not file_path:
+            return "Error: At least one filter (name, entity_type, or file_path) must be provided."
+
+        parameters: Dict[str, Any] = {
+            "task_id": task_id,
+            "limit": min(limit, 50),
+        }
+
+        where_clauses = []
+        if name:
+            where_clauses.append("toLower(entity.name) CONTAINS toLower($name)")
+            parameters["name"] = name
+        if entity_type:
+            where_clauses.append("entity.node_type = $entity_type")
+            parameters["entity_type"] = entity_type.upper()
+        if file_path:
+            where_clauses.append("entity.file_path CONTAINS $file_path")
+            parameters["file_path"] = file_path
+
+        where_str = " AND ".join(where_clauses) if where_clauses else "true"
+
+        query = f"""
+            MATCH (entity {{task_id: $task_id}})
+            WHERE {where_str}
+            RETURN entity.name AS name,
+                   entity.qualified_name AS qualified_name,
+                   entity.node_type AS node_type,
+                   entity.file_path AS file_path,
+                   entity.start_line AS start_line,
+                   entity.end_line AS end_line,
+                   entity.docstring AS docstring
+            ORDER BY entity.file_path, entity.start_line
+            LIMIT $limit
+        """
+
+        results = await db_operations.execute_cypher(query, parameters)
+
+        if not results:
+            filters_desc = []
+            if name:
+                filters_desc.append(f"name='{name}'")
+            if entity_type:
+                filters_desc.append(f"type={entity_type}")
+            if file_path:
+                filters_desc.append(f"file='{file_path}'")
+            return f"No entities found matching {', '.join(filters_desc)}."
+
+        output = f"Found {len(results)} entities:\n\n"
+
+        for i, record in enumerate(results, 1):
+            name_val = record.get("name", "Unknown")
+            qn = record.get("qualified_name", "N/A")
+            ntype = record.get("node_type", "Unknown")
+            fpath = record.get("file_path", "N/A")
+            start = record.get("start_line", "?")
+            end = record.get("end_line", "?")
+            docstring = record.get("docstring", "")
+
+            output += f"{i}. [{ntype}] {qn}\n"
+            output += f"   File: {fpath}:{start}-{end}\n"
+            if docstring:
+                doc_preview = docstring[:150] + "..." if len(docstring) > 150 else docstring
+                output += f"   Doc: {doc_preview}\n"
+            output += "\n"
+
+        return output
+
+    except Exception as e:
+        logger.error(f"Search entities failed: {e}")
+        return f"Error searching entities: {str(e)}"
+
+
+# ============================================================================
+# Tool: Trace Call Chain
+# ============================================================================
+
+async def trace_call_chain_tool(
+    qualified_name: str,
+    direction: str = "outgoing",
+    depth: int = 1,
+) -> str:
+    """
+    Trace function/method call relationships.
+
+    Args:
+        qualified_name: Qualified name of the function/method
+        direction: 'outgoing' (what it calls) or 'incoming' (what calls it)
+        depth: How many hops to trace (1-5, default: 1)
+
+    Returns:
+        Formatted string with call chain results
+    """
+    try:
+        task_id, repo_namespace = get_context_params()
+
+        if not task_id:
+            return "Error: task_id is required. Ensure X-Task-Id header is set."
+
+        depth = max(1, min(depth, 5))
+
+        parameters: Dict[str, Any] = {
+            "task_id": task_id,
+            "qualified_name": qualified_name,
+        }
+
+        if direction.lower() == "incoming":
+            query = f"""
+                MATCH (caller {{task_id: $task_id}})-[:CALLS*1..{depth}]->(target {{task_id: $task_id, qualified_name: $qualified_name}})
+                RETURN DISTINCT caller.qualified_name AS qualified_name,
+                       caller.node_type AS node_type,
+                       caller.file_path AS file_path,
+                       caller.start_line AS start_line
+                ORDER BY caller.file_path, caller.start_line
+            """
+            direction_label = "Called by"
+        else:
+            query = f"""
+                MATCH (source {{task_id: $task_id, qualified_name: $qualified_name}})-[:CALLS*1..{depth}]->(callee {{task_id: $task_id}})
+                RETURN DISTINCT callee.qualified_name AS qualified_name,
+                       callee.node_type AS node_type,
+                       callee.file_path AS file_path,
+                       callee.start_line AS start_line
+                ORDER BY callee.file_path, callee.start_line
+            """
+            direction_label = "Calls"
+
+        results = await db_operations.execute_cypher(query, parameters)
+
+        if not results:
+            return f"No {'callers of' if direction.lower() == 'incoming' else 'callees from'} '{qualified_name}' found (depth={depth})."
+
+        output = f"## {direction_label}: {qualified_name} (depth={depth})\n\n"
+        output += f"Found {len(results)} result(s):\n\n"
+
+        for i, record in enumerate(results[:50], 1):
+            qn = record.get("qualified_name", "Unknown")
+            ntype = record.get("node_type", "Unknown")
+            fpath = record.get("file_path", "N/A")
+            start = record.get("start_line", "?")
+
+            output += f"{i}. [{ntype}] {qn}\n"
+            output += f"   File: {fpath}:{start}\n\n"
+
+        if len(results) > 50:
+            output += f"... and {len(results) - 50} more. Try reducing depth.\n"
+
+        return output
+
+    except Exception as e:
+        logger.error(f"Trace call chain failed: {e}")
+        return f"Error tracing call chain: {str(e)}"
+
+
+# ============================================================================
+# Tool: Get File Structure
+# ============================================================================
+
+async def get_file_structure_tool(
+    file_path: Optional[str] = None,
+) -> str:
+    """
+    List all entities in a specific file, or list all indexed files.
+
+    Args:
+        file_path: File path to inspect. If omitted, lists all indexed files.
+
+    Returns:
+        Formatted string with file structure or file listing
+    """
+    try:
+        task_id, repo_namespace = get_context_params()
+
+        if not task_id:
+            return "Error: task_id is required. Ensure X-Task-Id header is set."
+
+        parameters: Dict[str, Any] = {"task_id": task_id}
+
+        if file_path:
+            parameters["file_path"] = file_path
+            query = """
+                MATCH (entity {task_id: $task_id})
+                WHERE entity.file_path CONTAINS $file_path
+                  AND entity.node_type IN ['CLASS', 'FUNCTION', 'METHOD', 'VARIABLE', 'CONSTANT', 'INTERFACE', 'ENUM', 'PROPERTY', 'TYPE_ALIAS']
+                RETURN entity.node_type AS node_type,
+                       entity.name AS name,
+                       entity.qualified_name AS qualified_name,
+                       entity.start_line AS start_line,
+                       entity.end_line AS end_line,
+                       entity.docstring AS docstring
+                ORDER BY entity.start_line
+            """
+
+            results = await db_operations.execute_cypher(query, parameters)
+
+            if not results:
+                return f"No entities found in file matching '{file_path}'."
+
+            output = f"## Structure of {file_path}\n\n"
+            output += f"Found {len(results)} entities:\n\n"
+
+            for i, record in enumerate(results, 1):
+                ntype = record.get("node_type", "Unknown")
+                name = record.get("name", "Unknown")
+                qn = record.get("qualified_name", "")
+                start = record.get("start_line", "?")
+                end = record.get("end_line", "?")
+                docstring = record.get("docstring", "")
+
+                output += f"{i}. [{ntype}] {name} (lines {start}-{end})\n"
+                if qn and qn != name:
+                    output += f"   Qualified: {qn}\n"
+                if docstring:
+                    doc_preview = docstring[:100] + "..." if len(docstring) > 100 else docstring
+                    output += f"   Doc: {doc_preview}\n"
+                output += "\n"
+
+        else:
+            query = """
+                MATCH (f:FILE {task_id: $task_id})
+                RETURN f.file_path AS file_path, f.language AS language
+                ORDER BY f.file_path
+            """
+
+            results = await db_operations.execute_cypher(query, parameters)
+
+            if not results:
+                return "No indexed files found for this task."
+
+            output = f"## Indexed Files ({len(results)} files)\n\n"
+
+            for i, record in enumerate(results, 1):
+                fpath = record.get("file_path", "Unknown")
+                lang = record.get("language", "")
+                output += f"{i}. {fpath}"
+                if lang:
+                    output += f" ({lang})"
+                output += "\n"
+
+        return output
+
+    except Exception as e:
+        logger.error(f"Get file structure failed: {e}")
+        return f"Error getting file structure: {str(e)}"

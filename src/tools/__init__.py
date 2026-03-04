@@ -8,6 +8,10 @@ from .mcp_tools import (
     analyze_function_tool,
     find_dependencies_tool,
     analyze_code_quality_tool,
+    get_source_code_tool,
+    search_entities_tool,
+    trace_call_chain_tool,
+    get_file_structure_tool,
 )
 
 __all__ = [
@@ -18,4 +22,8 @@ __all__ = [
     "analyze_function_tool",
     "find_dependencies_tool",
     "analyze_code_quality_tool",
+    "get_source_code_tool",
+    "search_entities_tool",
+    "trace_call_chain_tool",
+    "get_file_structure_tool",
 ]

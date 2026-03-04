@@ -25,6 +25,10 @@ from .tools import (
     analyze_function_tool,
     find_dependencies_tool,
     analyze_code_quality_tool,
+    get_source_code_tool,
+    search_entities_tool,
+    trace_call_chain_tool,
+    get_file_structure_tool,
 )
 
 
@@ -55,29 +59,24 @@ async def execute_cypher_query(
     parameters: Optional[Dict[str, Any]] = None,
 ) -> str:
     """
-    Execute a Cypher query against the code graph database.
+    Execute a raw Cypher query against the code graph database.
 
-    Use this tool to run custom graph queries for:
-    - Finding specific entities (classes, functions, modules)
-    - Analyzing relationships (calls, imports, inheritance)
-    - Exploring code structure and dependencies
-    - Calculating metrics and statistics
+    IMPORTANT: Only use this tool as a LAST RESORT when no other tool can answer the question.
+    Prefer these dedicated tools first:
+    - get_source_code: To fetch source code for an entity
+    - search_entities: To find entities by name, type, or file
+    - trace_call_chain: To trace function call relationships
+    - get_file_structure: To list entities in a file or list all files
+    - analyze_class / analyze_function: For detailed entity analysis
+    - find_dependencies: For dependency analysis
+    - semantic_code_search: For natural language code search
 
-    Both task_id and repo_namespace are automatically extracted from HTTP headers:
-    - X-Task-Id (required): UUID for data isolation
-    - X-Repo-Namespace (optional): Repository URL for filtering
-
-    Include $task_id in your Cypher queries. Use $repo_namespace for additional filtering if needed.
-
-    Examples:
-    - Find all classes: "MATCH (c:CLASS {task_id: $task_id}) RETURN c.name, c.qualified_name LIMIT 10"
-    - Find function calls: "MATCH (f:FUNCTION {task_id: $task_id, qualified_name: $qualified_name})-[:CALLS]->(callee) RETURN callee.qualified_name"
-    - Get class methods: "MATCH (m:METHOD)-[:MEMBER_OF]->(c:CLASS {task_id: $task_id, name: $name}) RETURN m.name"
+    Both task_id and repo_namespace are automatically extracted from HTTP headers.
+    Include $task_id in your Cypher queries.
 
     Args:
         query: A valid Cypher query string
         parameters: Optional dictionary of query parameters
-        ctx: FastMCP context (automatically injected)
 
     Returns:
         Formatted string with query results
@@ -225,6 +224,105 @@ async def analyze_code_quality(
         Formatted string with quality analysis
     """
     return await analyze_code_quality_tool(analysis_type)
+
+
+@mcp.tool()
+async def get_source_code(
+    entity_name: str,
+    entity_type: Optional[str] = None,
+    file_path: Optional[str] = None,
+) -> str:
+    """
+    Fetch the full source code for a code entity.
+
+    Use this tool whenever you need to retrieve the actual implementation/source code
+    of a class, function, method, or any other code entity. This is the PREFERRED way
+    to get source code — do NOT use execute_cypher_query for this.
+
+    The tool automatically handles the graph traversal to get complete source code
+    from CONTENT nodes.
+
+    Args:
+        entity_name: Name or qualified name of the entity (e.g., 'UserService', 'myapp.utils.calculate_total')
+        entity_type: Optional filter by type: CLASS, FUNCTION, METHOD, VARIABLE, INTERFACE, ENUM, etc.
+        file_path: Optional filter by file path (substring match, e.g., 'app.py', 'src/services/')
+
+    Returns:
+        Entity metadata and full source code
+    """
+    return await get_source_code_tool(entity_name, entity_type, file_path)
+
+
+@mcp.tool()
+async def search_entities(
+    name: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    file_path: Optional[str] = None,
+    limit: int = 20,
+) -> str:
+    """
+    Search for code entities by name, type, or file path.
+
+    Use this tool to find entities in the codebase without writing Cypher queries.
+    At least one filter must be provided. Results include metadata but not source code
+    — use get_source_code to fetch the actual code for entities you find.
+
+    Args:
+        name: Entity name to search for (substring match, case-insensitive)
+        entity_type: Filter by type: CLASS, FUNCTION, METHOD, FILE, MODULE, VARIABLE, INTERFACE, ENUM, etc.
+        file_path: Filter by file path (substring match, e.g., 'services/', 'app.py')
+        limit: Maximum number of results (default: 20, max: 50)
+
+    Returns:
+        List of matching entities with metadata
+    """
+    return await search_entities_tool(name, entity_type, file_path, limit)
+
+
+@mcp.tool()
+async def trace_call_chain(
+    qualified_name: str,
+    direction: str = "outgoing",
+    depth: int = 1,
+) -> str:
+    """
+    Trace function/method call relationships in the code graph.
+
+    Use this to understand:
+    - What functions/methods a given function calls (outgoing)
+    - What functions/methods call a given function (incoming)
+    - Multi-hop call chains up to 5 levels deep
+
+    Args:
+        qualified_name: Fully qualified name of the function/method (e.g., 'myapp.services.user.create_user')
+        direction: 'outgoing' to see what it calls (default), 'incoming' to see what calls it
+        depth: Number of hops to trace (1-5, default: 1). Higher values show transitive calls.
+
+    Returns:
+        List of functions/methods in the call chain with file locations
+    """
+    return await trace_call_chain_tool(qualified_name, direction, depth)
+
+
+@mcp.tool()
+async def get_file_structure(
+    file_path: Optional[str] = None,
+) -> str:
+    """
+    List all code entities in a specific file, or list all indexed files.
+
+    Use this to understand the structure of a file or to see what files are in the codebase.
+
+    - With file_path: Shows all classes, functions, methods, etc. in that file with line numbers
+    - Without file_path: Lists all indexed files in the codebase
+
+    Args:
+        file_path: File path to inspect (substring match). If omitted, lists all indexed files.
+
+    Returns:
+        File structure with entities and line numbers, or list of all indexed files
+    """
+    return await get_file_structure_tool(file_path)
 
 
 logger.info("All MCP tools registered successfully with modern FastMCP patterns")

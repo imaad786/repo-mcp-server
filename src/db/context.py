@@ -84,6 +84,8 @@ class DbContext:
                 connection_timeout=30.0,
                 max_transaction_retry_time=30.0,
                 keep_alive=True,
+                max_connection_lifetime=300,       # recycle connections every 5 min
+                liveness_check_timeout=30,         # check connection is alive before use
             )
             logger.info(f"Neo4j async driver created (lazy): {config['uri']}")
         return DbContext.__neo4j_driver__

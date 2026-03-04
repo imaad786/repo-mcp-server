@@ -43,6 +43,8 @@ class DatabaseOperations:
         """
         Execute a Cypher query against Neo4j.
 
+        Retries once on defunct/stale connection errors.
+
         Args:
             query: Cypher query string
             parameters: Query parameters
@@ -50,15 +52,23 @@ class DatabaseOperations:
         Returns:
             List of result records as dictionaries
         """
-        async with DbContext.get_neo4j_session() as session:
-            try:
-                result = await session.run(query, parameters or {})
-                records = await result.data()
-                logger.debug(f"Cypher query returned {len(records)} records")
-                return records
-            except Exception as e:
-                logger.error(f"Cypher query failed: {e}")
-                raise
+        last_error = None
+        for attempt in range(2):
+            async with DbContext.get_neo4j_session() as session:
+                try:
+                    result = await session.run(query, parameters or {})
+                    records = await result.data()
+                    logger.debug(f"Cypher query returned {len(records)} records")
+                    return records
+                except Exception as e:
+                    last_error = e
+                    err_msg = str(e).lower()
+                    if attempt == 0 and ("defunct" in err_msg or "broken" in err_msg or "connection reset" in err_msg):
+                        logger.warning(f"Neo4j defunct connection on attempt {attempt + 1}, retrying: {e}")
+                        continue
+                    logger.error(f"Cypher query failed: {e}")
+                    raise
+        raise last_error
 
     def vector_search(
         self,
