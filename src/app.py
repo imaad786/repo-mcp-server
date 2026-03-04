@@ -71,15 +71,22 @@ async def execute_cypher_query(
     - find_dependencies: For dependency analysis
     - semantic_code_search: For natural language code search
 
+    RESTRICTIONS:
+    - Queries referencing CONTENT nodes, HAS_CONTENT, or code_snippet are BLOCKED.
+      Use get_source_code to fetch source code instead.
+    - CONTENT nodes are also stripped from results (catches generic queries like MATCH (n) RETURN n).
+    - A LIMIT 200 is automatically appended if your query does not include one.
+    - String fields longer than 2000 characters are truncated in results.
+
     Both task_id and repo_namespace are automatically extracted from HTTP headers.
     Include $task_id in your Cypher queries.
 
     Args:
-        query: A valid Cypher query string
+        query: A valid Cypher query string (must include $task_id filter)
         parameters: Optional dictionary of query parameters
 
     Returns:
-        Formatted string with query results
+        Formatted string with query results (max 200 records, fields truncated at 2000 chars)
     """
     return await execute_cypher_query_tool(query, parameters)
 
@@ -105,11 +112,10 @@ async def semantic_code_search(
     Args:
         query_text: Natural language search query
         top_k: Number of results to return (default: 5)
-        filters: Optional filters dict (e.g., {'kind': 'FUNCTION'})
-        ctx: FastMCP context (automatically injected)
+        filters: Optional filters dict (e.g., {'node_type': 'FUNCTION'}, {'language': 'python'})
 
     Returns:
-        Formatted string with search results
+        Formatted string with search results (docstrings truncated at 200 chars, code at 500 chars)
     """
     return await semantic_code_search_tool(query_text, top_k, filters)
 
@@ -125,15 +131,13 @@ async def analyze_class(
     - Class metadata (name, file, location)
     - Methods and their signatures
     - Inheritance hierarchy
-    - Dependencies (imports, uses, instantiations)
-    - Decorators and annotations
-    - Documentation status
+    - Dependencies (imports, uses, instantiations) — first 10 shown
+    - Documentation status (docstring truncated at 500 chars)
 
     Both task_id and repo_namespace are automatically extracted from HTTP headers.
 
     Args:
         qualified_name: Fully qualified name of the class (e.g., 'myapp.services.UserService')
-        ctx: FastMCP context (automatically injected)
 
     Returns:
         Formatted string with class analysis
@@ -152,18 +156,17 @@ async def analyze_function(
     - Function metadata (name, file, location)
     - Parameters and type annotations
     - Return type
-    - What it calls (functions/methods)
-    - What it instantiates (classes)
-    - Where it's called from
+    - What it calls — first 10 shown
+    - What it instantiates — first 10 shown
+    - Where it's called from — first 10 shown
     - Exceptions raised
-    - Documentation
+    - Documentation (docstring truncated at 500 chars)
     - Complexity indicators
 
     Both task_id and repo_namespace are automatically extracted from HTTP headers.
 
     Args:
         qualified_name: Fully qualified name of the function (e.g., 'myapp.utils.calculate_total')
-        ctx: FastMCP context (automatically injected)
 
     Returns:
         Formatted string with function analysis
@@ -193,10 +196,9 @@ async def find_dependencies(
     Args:
         entity_qualified_name: Optional fully qualified name of entity to analyze
         dependency_type: Type of dependencies to find (default: 'all')
-        ctx: FastMCP context (automatically injected)
 
     Returns:
-        Formatted string with dependency analysis
+        Formatted string with dependency analysis (repo-wide: top 20 packages)
     """
     return await find_dependencies_tool(entity_qualified_name, dependency_type)
 
@@ -218,10 +220,9 @@ async def analyze_code_quality(
 
     Args:
         analysis_type: Type of analysis to perform (default: 'overview')
-        ctx: FastMCP context (automatically injected)
 
     Returns:
-        Formatted string with quality analysis
+        Formatted string with quality analysis (complexity/hotspots: max 20 results)
     """
     return await analyze_code_quality_tool(analysis_type)
 
@@ -236,11 +237,14 @@ async def get_source_code(
     Fetch the full source code for a code entity.
 
     Use this tool whenever you need to retrieve the actual implementation/source code
-    of a class, function, method, or any other code entity. This is the PREFERRED way
-    to get source code — do NOT use execute_cypher_query for this.
+    of a class, function, method, or any other code entity. This is the PREFERRED and
+    ONLY way to get source code — execute_cypher_query blocks CONTENT node access.
 
     The tool automatically handles the graph traversal to get complete source code
     from CONTENT nodes.
+
+    Returns up to 5 matching entities. Source code is truncated at 10,000 chars per entity.
+    Does not return FILE, MODULE, or REPOSITORY nodes — use get_file_structure for those.
 
     Args:
         entity_name: Name or qualified name of the entity (e.g., 'UserService', 'myapp.utils.calculate_total')
@@ -248,7 +252,7 @@ async def get_source_code(
         file_path: Optional filter by file path (substring match, e.g., 'app.py', 'src/services/')
 
     Returns:
-        Entity metadata and full source code
+        Entity metadata and source code (max 5 entities, 10,000 chars per entity)
     """
     return await get_source_code_tool(entity_name, entity_type, file_path)
 
@@ -274,7 +278,7 @@ async def search_entities(
         limit: Maximum number of results (default: 20, max: 50)
 
     Returns:
-        List of matching entities with metadata
+        List of matching entities with metadata (docstrings truncated at 150 chars, no source code)
     """
     return await search_entities_tool(name, entity_type, file_path, limit)
 
@@ -299,7 +303,7 @@ async def trace_call_chain(
         depth: Number of hops to trace (1-5, default: 1). Higher values show transitive calls.
 
     Returns:
-        List of functions/methods in the call chain with file locations
+        List of functions/methods in the call chain with file locations (max 50 results)
     """
     return await trace_call_chain_tool(qualified_name, direction, depth)
 
@@ -313,14 +317,14 @@ async def get_file_structure(
 
     Use this to understand the structure of a file or to see what files are in the codebase.
 
-    - With file_path: Shows all classes, functions, methods, etc. in that file with line numbers
-    - Without file_path: Lists all indexed files in the codebase
+    - With file_path: Shows all classes, functions, methods, etc. in that file with line numbers (max 100 entities)
+    - Without file_path: Lists all indexed files in the codebase (max 200 files)
 
     Args:
         file_path: File path to inspect (substring match). If omitted, lists all indexed files.
 
     Returns:
-        File structure with entities and line numbers, or list of all indexed files
+        File structure with entities and line numbers (docstrings truncated at 100 chars), or list of all indexed files
     """
     return await get_file_structure_tool(file_path)
 

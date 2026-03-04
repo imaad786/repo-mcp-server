@@ -100,8 +100,12 @@ async def execute_cypher_query_tool(
     - id, name, qualified_name, file_path, start_line, end_line
     - language, task_id, repo_namespace, node_type, docstring, code_snippet
 
-    Note: Nodes do NOT have a 'content' or 'source_code' property. To get full source
-    code, query the CONTENT node: MATCH (e {task_id: $task_id})-[:HAS_CONTENT]->(c:CONTENT) RETURN c.code_snippet
+    RESTRICTIONS:
+    - Queries referencing CONTENT nodes, HAS_CONTENT relationships, or content.code_snippet
+      are BLOCKED. Use the get_source_code tool to fetch source code instead.
+    - CONTENT nodes are also filtered out of results (for generic queries like MATCH (n) RETURN n).
+    - A LIMIT 200 is automatically appended if the query does not include one.
+    - String fields longer than 2000 characters are truncated in the output.
 
     IMPORTANT: Prefer using dedicated tools instead of this one:
     - get_source_code: To fetch source code for an entity
@@ -124,7 +128,7 @@ async def execute_cypher_query_tool(
         parameters: Optional parameters for the Cypher query (task_id and repo_namespace auto-added)
 
     Returns:
-        Formatted string with query results
+        Formatted string with query results (max 200 records, fields truncated at 2000 chars)
     """
     try:
         ctx = get_context()
@@ -137,6 +141,20 @@ async def execute_cypher_query_tool(
         # Validate that the query includes task_id filtering
         if "$task_id" not in query and "task_id" not in query:
             return "Error: Query must include $task_id parameter for data isolation. Add a WHERE or property filter on task_id."
+
+        # Block access to CONTENT nodes — force use of get_source_code tool
+        query_upper = query.upper()
+        blocked_patterns = ["CONTENT", "HAS_CONTENT", "CODE_SNIPPET"]
+        for pattern in blocked_patterns:
+            if pattern in query_upper:
+                return (
+                    f"Error: Direct access to CONTENT nodes is not allowed through execute_cypher_query. "
+                    f"Use the get_source_code tool to fetch source code for entities."
+                )
+
+        # Inject LIMIT if not present to prevent unbounded result sets
+        if "LIMIT" not in query_upper:
+            query = query.rstrip().rstrip(";") + " LIMIT 200"
 
         # Inject task_id and repo_namespace into parameters
         parameters = parameters or {}
@@ -154,13 +172,59 @@ async def execute_cypher_query_tool(
         if not results:
             return "Query executed successfully but returned no results."
 
-        # Format results as a readable string
-        output = f"\nQuery returned {len(results)} results:\n\n"
-        for i, record in enumerate(results[:200], 1):  # Limit to 200 for readability
-            output += f"{i}. {record}\n"
+        # Filter out CONTENT nodes from results — generic queries like
+        # MATCH (n {task_id: $task_id}) RETURN n will return CONTENT nodes
+        # even though the query text doesn't mention "CONTENT"
+        def is_content_node(record):
+            """Check if a record represents a CONTENT node."""
+            if isinstance(record, dict):
+                for v in record.values():
+                    if isinstance(v, dict) and v.get("node_type") == "CONTENT":
+                        return True
+                    if isinstance(v, str) and v == "CONTENT":
+                        return True
+                # Check for node_type at top level (for flattened results)
+                if record.get("node_type") == "CONTENT":
+                    return True
+                # Check for labels in raw Neo4j node dicts
+                labels = record.get("_labels", record.get("labels", []))
+                if isinstance(labels, (list, set)) and "CONTENT" in labels:
+                    return True
+            return False
 
-        if len(results) > 200:
-            output += f"\n... and {len(results) - 200} more results."
+        filtered_results = [r for r in results if not is_content_node(r)]
+        content_filtered_count = len(results) - len(filtered_results)
+
+        if not filtered_results:
+            if content_filtered_count > 0:
+                return (
+                    f"Query returned {content_filtered_count} CONTENT node(s) which are filtered out. "
+                    f"Use the get_source_code tool to fetch source code for entities."
+                )
+            return "Query executed successfully but returned no results."
+
+        # Truncate large string fields to prevent flooding the LLM context
+        MAX_FIELD_CHARS = 2000
+
+        def truncate_record(record):
+            """Truncate string values in a record that exceed MAX_FIELD_CHARS."""
+            if isinstance(record, dict):
+                return {
+                    k: (v[:MAX_FIELD_CHARS] + "...[truncated]" if isinstance(v, str) and len(v) > MAX_FIELD_CHARS else v)
+                    for k, v in record.items()
+                }
+            return record
+
+        # Format results as a readable string
+        output = f"\nQuery returned {len(filtered_results)} results:\n\n"
+        for i, record in enumerate(filtered_results[:200], 1):  # Limit to 200 for readability
+            output += f"{i}. {truncate_record(record)}\n"
+
+        if len(filtered_results) > 200:
+            output += f"\n... and {len(filtered_results) - 200} more results."
+
+        if content_filtered_count > 0:
+            output += f"\n\n({content_filtered_count} CONTENT node(s) filtered out. Use get_source_code to fetch source code.)"
 
         return output
 
@@ -864,15 +928,23 @@ async def get_source_code_tool(
         where_clauses = [
             "(entity.name = $entity_name OR entity.qualified_name = $entity_name OR entity.name CONTAINS $entity_name)"
         ]
-        if entity_type:
+
+        # Always exclude non-code entities — this tool is for code entities
+        # (functions, classes, methods). Use get_file_structure for file-level info.
+        excluded_types = ['FILE', 'MODULE', 'REPOSITORY', 'EXTERNAL', 'VECTOR', 'CONTENT']
+        where_clauses.append("NOT entity.node_type IN ['FILE', 'MODULE', 'REPOSITORY', 'EXTERNAL', 'VECTOR', 'CONTENT']")
+
+        if entity_type and entity_type.upper() not in excluded_types:
             where_clauses.append("entity.node_type = $entity_type")
             parameters["entity_type"] = entity_type.upper()
+
         if file_path:
             where_clauses.append("entity.file_path CONTAINS $file_path")
             parameters["file_path"] = file_path
 
         where_str = " AND ".join(where_clauses)
 
+        # Limit to 5 results to avoid flooding the LLM context with source code
         query = f"""
             MATCH (entity {{task_id: $task_id}})
             WHERE {where_str}
@@ -888,6 +960,7 @@ async def get_source_code_tool(
                    coalesce(content.code_snippet, entity.code_snippet) AS source_code,
                    content.docstring AS content_docstring
             ORDER BY entity.file_path, entity.start_line
+            LIMIT 5
         """
 
         results = await db_operations.execute_cypher(query, parameters)
@@ -901,7 +974,10 @@ async def get_source_code_tool(
 
         output = f"Found {len(results)} match(es) for '{entity_name}':\n\n"
 
-        for i, record in enumerate(results[:10], 1):
+        # Cap source code per entity to prevent flooding LLM context
+        MAX_SOURCE_CHARS = 10000
+
+        for i, record in enumerate(results, 1):
             name = record.get("name", "Unknown")
             qn = record.get("qualified_name", "N/A")
             ntype = record.get("node_type", "Unknown")
@@ -921,12 +997,13 @@ async def get_source_code_tool(
             output += "\n"
 
             if source:
-                output += f"```{lang or ''}\n{source}\n```\n\n"
+                if len(source) > MAX_SOURCE_CHARS:
+                    source = source[:MAX_SOURCE_CHARS]
+                    output += f"```{lang or ''}\n{source}\n```\n(Source truncated at {MAX_SOURCE_CHARS} chars. Use search_entities + file_path filter to narrow results.)\n\n"
+                else:
+                    output += f"```{lang or ''}\n{source}\n```\n\n"
             else:
                 output += "(No source code available for this entity)\n\n"
-
-        if len(results) > 10:
-            output += f"... and {len(results) - 10} more matches. Try narrowing with entity_type or file_path filters.\n"
 
         return output
 
@@ -984,7 +1061,7 @@ async def search_entities_tool(
 
         where_str = " AND ".join(where_clauses) if where_clauses else "true"
 
-        query = f"""
+        query = f""" 
             MATCH (entity {{task_id: $task_id}})
             WHERE {where_str}
             RETURN entity.name AS name,
@@ -1076,6 +1153,7 @@ async def trace_call_chain_tool(
                        caller.file_path AS file_path,
                        caller.start_line AS start_line
                 ORDER BY caller.file_path, caller.start_line
+                LIMIT 50
             """
             direction_label = "Called by"
         else:
@@ -1086,6 +1164,7 @@ async def trace_call_chain_tool(
                        callee.file_path AS file_path,
                        callee.start_line AS start_line
                 ORDER BY callee.file_path, callee.start_line
+                LIMIT 50
             """
             direction_label = "Calls"
 
@@ -1153,6 +1232,7 @@ async def get_file_structure_tool(
                        entity.end_line AS end_line,
                        entity.docstring AS docstring
                 ORDER BY entity.start_line
+                LIMIT 100
             """
 
             results = await db_operations.execute_cypher(query, parameters)
@@ -1161,7 +1241,10 @@ async def get_file_structure_tool(
                 return f"No entities found in file matching '{file_path}'."
 
             output = f"## Structure of {file_path}\n\n"
-            output += f"Found {len(results)} entities:\n\n"
+            output += f"Found {len(results)} entities"
+            if len(results) == 100:
+                output += " (showing first 100)"
+            output += ":\n\n"
 
             for i, record in enumerate(results, 1):
                 ntype = record.get("node_type", "Unknown")
@@ -1184,6 +1267,7 @@ async def get_file_structure_tool(
                 MATCH (f:FILE {task_id: $task_id})
                 RETURN f.file_path AS file_path, f.language AS language
                 ORDER BY f.file_path
+                LIMIT 200
             """
 
             results = await db_operations.execute_cypher(query, parameters)
@@ -1191,7 +1275,10 @@ async def get_file_structure_tool(
             if not results:
                 return "No indexed files found for this task."
 
-            output = f"## Indexed Files ({len(results)} files)\n\n"
+            output = f"## Indexed Files ({len(results)} files"
+            if len(results) == 200:
+                output += ", showing first 200"
+            output += ")\n\n"
 
             for i, record in enumerate(results, 1):
                 fpath = record.get("file_path", "Unknown")
