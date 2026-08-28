@@ -1,25 +1,3 @@
-> **Archived — not maintained.**
-> Part of an internal AI code-intelligence platform built at Taazaa between
-> December 2025 and March 2026. The project was discontinued internally and is
-> published here with permission. The code is unchanged apart from removing environment
-> files and a bundled model from history; only the repository names and README
-> titles differ from the originals.
-
-**The system:** repositories are parsed into a graph and a vector store, an MCP
-server exposes that index to agents as tools, and a LangGraph agent answers
-questions across the codebase.
-
-| Service | Role |
-|---|---|
-| [repo-indexer](https://github.com/imaad786/repo-indexer) | Parses repositories into Neo4j + Qdrant |
-| [repo-mcp-server](https://github.com/imaad786/repo-mcp-server) | Exposes the index to agents as MCP tools |
-| [repo-agent](https://github.com/imaad786/repo-agent) | LangGraph agent, domain router, chat sessions |
-| [auth-gateway](https://github.com/imaad786/auth-gateway) | JWT/JWKS authentication for the platform |
-
-**My part in this repo:** A smaller contribution here — task-scoped data isolation, Cypher query fixes, and MCP tool improvements. Most of this service was written by colleagues.
-
----
-
 # repo-mcp-server
 
 ## Project Overview
