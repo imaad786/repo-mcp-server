@@ -1,7 +1,7 @@
 # repo-mcp-server
 
 ## Project Overview
-The Taazaa AI MCP Server is an advanced AI-powered backend server designed to provide intelligent code analysis and management capabilities. It leverages cutting-edge technologies like FastAPI, Neo4j, and Qdrant to deliver features such as semantic code search, dependency analysis, and efficient database operations.
+repo-mcp-server is a backend server designed to provide intelligent code analysis and management capabilities. It leverages cutting-edge technologies like FastAPI, Neo4j, and Qdrant to deliver features such as semantic code search, dependency analysis, and efficient database operations.
 
 ## Features
 - **Semantic Code Search**: Enables intelligent search capabilities across codebases.
@@ -19,7 +19,7 @@ The Taazaa AI MCP Server is an advanced AI-powered backend server designed to pr
 1. Clone the repository:
    ```bash
    git clone <repository-url>
-   cd taazaa-ai-mcp-server
+   cd repo-mcp-server
    ```
 2. Install dependencies:
    ```bash

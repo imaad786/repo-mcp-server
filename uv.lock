@@ -2069,7 +2069,7 @@ wheels = [
 ]
 
 [[package]]
-name = "taazaa-ai-mcp-server"
+name = "repo-mcp-server"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

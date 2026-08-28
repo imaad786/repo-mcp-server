@@ -1,7 +1,7 @@
 [project]
-name = "taazaa-ai-mcp-server"
+name = "repo-mcp-server"
 version = "0.1.0"
-description = "taazaa-ai-mcp-server"
+description = "repo-mcp-server"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
